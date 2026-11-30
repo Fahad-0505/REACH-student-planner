@@ -3,7 +3,7 @@
 ## Final production target
 - **Public app:** https://reach-student-planner-final-v4.onrender.com
 - **Source:** GitHub `Fahad-0505/REACH-student-planner`, branch `main`
-- **Hosting:** Render static site `reach-adhd-student-planner`
+- **Hosting:** Render static site `reach-student-planner-final-v4`
 - **Accounts/data:** Supabase project `REACH Student Planner`
 
 A custom domain is not required for handover. REACH can introduce one later without rebuilding the app.
@@ -40,7 +40,7 @@ The app supports browser notifications when the platform allows them. Because a 
 ## Supabase Free-plan availability
 The current Supabase organisation is on the Free plan. Free projects can be automatically paused after sustained low activity. The project was restored during final testing and is currently healthy. For a client-facing service that REACH expects to remain continuously available regardless of activity, upgrading the Supabase project is the platform-level reliability option; it is not required to run the application today.
 
-## Quality controls completed
+## Quality controls from the prior release (22 November 2026)
 - Production JavaScript/PWA smoke tests in GitHub Actions.
 - Browser acceptance suite for Desktop Chromium, Android-sized Chromium and iPhone-sized WebKit.
 - Live RLS owner CRUD transaction test: passed.
@@ -58,7 +58,10 @@ Render's service is correctly connected to `main` and reports auto-deploy enable
 If REACH wants automatic deployments later, reconnect/re-authorise the Render GitHub integration in the Render dashboard.
 
 ## Ownership
-REACH should retain access to GitHub, Render and Supabase. No custom domain, paid SMTP provider or external AI provider is required for this release.
+REACH should retain access to GitHub, Render and Supabase. No custom domain or external AI provider is required. Before general client signup, verify custom SMTP is configured and test confirmation and password recovery for a non-team email. The default Supabase mail service is restricted to team addresses. REACH should independently approve any service costs and have authorised administrative access.
+
+## v1.1 handover
+See `FIONA_HANDOVER.md` for outstanding release gates and `CLIENT_GUIDE.md` for plain-English instructions. The 30 November project management query failed database password authentication, despite a healthy project status; live authentication, sync and privacy checks must therefore be repeated before a general client rollout.
 
 ## Support
 Settings includes a privacy-safe **System status** card and **Copy diagnostic summary**. It reports version/connection/install/account/sync counts without copying student names, emails, brief text or uploaded files.
