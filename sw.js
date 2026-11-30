@@ -1,46 +1,32 @@
-const CACHE='reach-student-planner-v19';
+const CACHE='reach-student-planner-v20';
 const CORE=['./','./index.html','./release-patch.js','./wellbeing-release.js','./manifest.webmanifest','./assets/favicon.svg'];
-
+const scope=new URL(self.registration.scope);
+const corePaths=new Set(CORE.map(p=>new URL(p,scope).pathname));
+const indexURL=new URL('./index.html',scope).href;
 self.addEventListener('install',event=>{
-  self.skipWaiting();
-  event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(CORE)));
+  event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(CORE)).then(()=>self.skipWaiting()));
 });
-
 self.addEventListener('activate',event=>{
-  event.waitUntil(Promise.all([
-    self.clients.claim(),
-    caches.keys().then(keys=>Promise.all(keys.filter(key=>key!==CACHE).map(key=>caches.delete(key))))
-  ]));
+  event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('reach-student-planner-')&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim()));
 });
-
 async function navigationResponse(request){
-  try{
-    const fresh=await fetch(request);
-    const cache=await caches.open(CACHE);
-    cache.put('./index.html',fresh.clone());
-    return fresh;
-  }catch{
-    return (await caches.match('./index.html')) || Response.error();
-  }
-}
-
-async function assetResponse(request){
-  const cached=await caches.match(request);
-  const network=fetch(request).then(async response=>{
-    if(response && (response.ok || response.type==='opaque')){
-      const cache=await caches.open(CACHE);
-      cache.put(request,response.clone());
+  try {
+    const fresh=await fetch(request,{cache:'no-store'});
+    if(fresh.ok&&fresh.headers.get('content-type')?.includes('text/html')){
+      const cache=await caches.open(CACHE);await cache.put(indexURL,fresh.clone());
     }
-    return response;
-  }).catch(()=>null);
-  return cached || (await network) || Response.error();
+    return fresh;
+  }catch{return (await caches.match(indexURL))||Response.error()}
 }
-
+async function assetResponse(request){
+  const cache=await caches.open(CACHE);
+  const cached=await cache.match(request);
+  return cached||fetch(request);
+}
 self.addEventListener('fetch',event=>{
-  if(event.request.method!=='GET')return;
-  if(event.request.mode==='navigate'){
-    event.respondWith(navigationResponse(event.request));
-    return;
-  }
-  event.respondWith(assetResponse(event.request));
+  const r=event.request,u=new URL(r.url);
+  // Never cache API/auth responses, cross-origin requests, or arbitrary URLs.
+  if(r.method!=='GET'||u.origin!==scope.origin||r.headers.has('authorization')||!corePaths.has(u.pathname))return;
+  if(r.mode==='navigate'&&(u.pathname===scope.pathname||u.pathname===new URL(indexURL).pathname)){event.respondWith(navigationResponse(r));return}
+  if(!u.search&&r.mode!=='navigate')event.respondWith(assetResponse(r));
 });
