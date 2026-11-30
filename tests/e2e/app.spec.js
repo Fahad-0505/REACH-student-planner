@@ -169,3 +169,42 @@ test('Chromium can reopen the previously loaded PWA shell offline', async ({ pag
   await expect(page.getByRole('heading', { name: 'Your space to grow.' })).toBeVisible();
   await context.setOffline(false);
 });
+
+test('edit an existing assignment directly, reorder, change workload and retain completion', async ({page})=>{
+  const state=structuredClone(baseState);
+  state.points=10;
+  state.assignments=[{id:456,unit:'TEST1001',title:'Editable plan',type:'Report',weight:30,due:'2026-12-20T17:00',steps:[['Read the brief',20,true,'2026-12-01'],['Write outline',45,false,'2026-12-02'],['Review',30,false,'2026-12-03']]}];
+  await seed(page,state);
+  await page.getByRole('button',{name:/Assignments/i}).click();
+  await page.getByRole('button',{name:'Edit plan & timing'}).click();
+  await expect(page.getByRole('heading',{name:'Make the plan fit your life.'})).toBeVisible();
+  const rows=page.locator('[data-plan-row]');
+  await rows.nth(0).locator('[data-plan-title]').fill('Read rubric carefully');
+  await rows.nth(1).locator('[data-plan-mins]').fill('75');
+  await rows.nth(1).locator('[data-plan-date]').fill('2026-12-05');
+  await rows.nth(1).getByRole('button',{name:'Move task up'}).click();
+  await rows.nth(2).getByRole('button',{name:'Remove task'}).click();
+  await page.getByRole('button',{name:/Add my own task/}).click();
+  await rows.last().locator('[data-plan-title]').fill('Final checks');
+  await rows.last().locator('[data-plan-mins]').fill('10');
+  await expect(page.locator('#planTotal')).toContainText('remaining:');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth-window.innerWidth)).toBeLessThanOrEqual(2);
+  await page.getByRole('button',{name:'Save changes'}).click();
+  await expect(page.getByRole('heading',{name:'Big briefs. Small steps.'})).toBeVisible();
+  await expect(page.getByText('Read rubric carefully')).toBeVisible();
+  await expect(page.locator('button.check.done')).toHaveCount(1);
+  const local=await page.evaluate(()=>JSON.parse(localStorage.getItem('reach-planner-v2')));
+  expect(local.assignments[0].steps).toEqual([['Write outline',75,false,'2026-12-05'],['Read rubric carefully',20,true,'2026-12-01'],['Final checks',10,false,'']]);
+  expect(local.points).toBe(10);
+  await page.reload();
+  await page.getByRole('button',{name:/Assignments/i}).click();
+  await expect(page.getByText('Final checks')).toBeVisible();
+});
+test('service worker does not cache arbitrary URLs or query-string requests',async({page,browserName})=>{
+  test.skip(browserName!=='chromium','Chromium service worker test');
+  await seed(page);
+  await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
+  await page.evaluate(async()=>{await fetch('/index.html?private-test=1');await fetch('/tests/smoke.mjs')});
+  const urls=await page.evaluate(async()=>{const keys=await caches.keys();const all=[];for(const k of keys){const c=await caches.open(k);all.push(...(await c.keys()).map(r=>r.url))}return all});
+  expect(urls.some(u=>u.includes('private-test=1')||u.includes('/tests/smoke.mjs'))).toBeFalsy();
+});
