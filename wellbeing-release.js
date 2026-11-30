@@ -7,7 +7,7 @@
   const SUPABASE_URL = 'https://ihqjwltganivvmkkehlk.supabase.co';
   const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_rYNGSAYibuEuB9ruCwe88g_Vbu8KkqS';
   const MAX_BRIEF_CHARS = 220000;
-  const RELEASE_VERSION = '1.0.0';
+  const RELEASE_VERSION = '1.1.0';
 
   const previousWire = wire;
   const previousSave = save;
@@ -33,6 +33,7 @@
     .score-badge{width:58px;height:58px;border-radius:50%;display:grid;place-items:center;background:var(--mint);font-weight:900;font-size:18px}
     .plan-editor{display:grid;gap:10px;margin-top:14px}
     .plan-row{display:grid;grid-template-columns:minmax(0,1fr) 82px 132px auto;gap:8px;align-items:end;padding:12px;border:1px solid var(--line);border-radius:16px;background:var(--mint)}
+    .plan-row-actions{display:flex;gap:6px;flex-wrap:wrap}.plan-row-actions .btn{padding:8px 12px}.plan-row{grid-template-columns:minmax(0,1fr) 90px 140px}.plan-row-actions{grid-column:1/-1}.plan-summary{margin:12px 0;font-weight:700}.plan-row input{min-width:0;width:100%}@media(max-width:560px){.plan-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.plan-row>.field:first-child{grid-column:1/-1}.plan-row-actions{grid-column:1/-1}}
     .reward-list{display:grid;gap:10px;margin-top:12px}
     .reward-card{padding:16px;border:1px solid var(--line);border-radius:20px;background:linear-gradient(135deg,var(--yellow),var(--lav))}
     .reward-card.unlocked{box-shadow:0 0 0 2px rgba(83,174,100,.18)}
@@ -419,11 +420,11 @@
   }
 
   function planRow(step, idx) {
-    return `<div class="plan-row" data-plan-row>
-      <div class="field"><label>Task</label><input class="input" data-plan-title value="${esc(step?.[0]||'')}"></div>
-      <div class="field"><label>Minutes</label><input class="input" type="number" min="5" max="300" step="5" data-plan-mins value="${Number(step?.[1]||30)}"></div>
-      <div class="field plan-date-field"><label>Target date</label><input class="input" type="date" data-plan-date value="${esc(step?.[3]||'')}"></div>
-      <button class="btn btn-outline remove-plan-step" type="button" aria-label="Remove task">Remove</button>
+    return `<div class="plan-row" data-plan-row data-original-index="${idx}">
+      <div class="field"><label>Task${step?.[2]?' · completed':''}</label><input aria-label="Task name" class="input" data-plan-title value="${esc(step?.[0]||'')}"></div>
+      <div class="field"><label>Minutes</label><input aria-label="Task minutes" class="input" type="number" min="1" max="1440" step="1" data-plan-mins value="${Number(step?.[1]||30)}"></div>
+      <div class="field plan-date-field"><label>Target date</label><input aria-label="Task target date" class="input" type="date" data-plan-date value="${esc(step?.[3]||'')}"></div>
+      <div class="plan-row-actions"><button class="btn btn-outline" type="button" data-move-step="up" aria-label="Move task up">↑</button><button class="btn btn-outline" type="button" data-move-step="down" aria-label="Move task down">↓</button><button class="btn btn-outline remove-plan-step" type="button" aria-label="Remove task">Remove</button></div>
     </div>`;
   }
 
@@ -652,10 +653,10 @@
     const editing=!!pd.editingId;
     return `<div class="wizard"><div class="eyebrow">${editing?'Edit assignment plan':'Add assignment · 4 / 4'}</div><h1>Make the plan fit your life.</h1>
       <div class="sub">Change the tasks, remove anything unhelpful, add your own steps, set realistic time estimates, and choose target dates that fit your week.</div>
-      <div class="card" style="margin-top:16px"><div id="planRows" class="plan-editor">${steps.map(planRow).join('')}</div>
+      <div class="card" style="margin-top:16px"><div class="plan-summary" id="planTotal" aria-live="polite"></div><div id="planRows" class="plan-editor">${steps.map(planRow).join('')}</div>
         <button class="btn btn-soft" style="width:100%;margin-top:12px" id="addPlanStep">＋ Add my own task</button>
         <div class="notice" style="margin-top:12px">Time estimates and target dates are suggestions. Move them around to match your energy, classes, work, appointments and available study blocks.</div>
-        <div class="toolbar" style="margin-top:14px"><button class="btn btn-outline" data-nav="${editing?'plan-view':'understanding-check'}">← Back</button><button class="btn btn-primary" id="saveCustomPlan">${editing?'Save changes':'Save assignment plan'}</button></div>
+        <div class="toolbar" style="margin-top:14px"><button class="btn btn-outline" data-nav="${editing?(pd.returnScreen||'plan-view'):'understanding-check'}">← Back</button><button class="btn btn-primary" id="saveCustomPlan">${editing?'Save changes':'Save assignment plan'}</button></div>
       </div></div>`;
   };
 
@@ -807,19 +808,49 @@
 
   function wirePlanCustomize(root){
     wireNav(root);
-    function bindRemove(){root.querySelectorAll('.remove-plan-step').forEach(b=>{if(b.dataset.bound)return;b.dataset.bound='1';b.addEventListener('click',()=>b.closest('[data-plan-row]')?.remove())})}
-    bindRemove();
+    const container=root.querySelector('#planRows');
+    function updateTotal(){
+      const rows=[...root.querySelectorAll('[data-plan-row]')];
+      const pd=state.planDraft||{};
+      let total=0,remaining=0;
+      rows.forEach((r,i)=>{
+        const mins=Math.max(1,Math.min(1440,Number(r.querySelector('[data-plan-mins]').value)||0));
+        if(r.querySelector('[data-plan-title]').value.trim()){total+=mins;if(!pd.steps?.[Number(r.dataset.originalIndex)]?.[2])remaining+=mins}
+        r.querySelector('[data-move-step="up"]').disabled=i===0;
+        r.querySelector('[data-move-step="down"]').disabled=i===rows.length-1;
+      });
+      root.querySelector('#planTotal').textContent='Total planned: '+fmtMins(total)+' · remaining: '+fmtMins(remaining);
+    }
+    container.addEventListener('input',updateTotal);
+    container.addEventListener('click',e=>{
+      const b=e.target.closest('button');if(!b)return;
+      const r=b.closest('[data-plan-row]');if(!r)return;
+      if(b.matches('.remove-plan-step')){
+        if(state.planDraft?.steps?.[Number(r.dataset.originalIndex)]?.[2]&&!confirm('Remove this completed task? Earned points stay.'))return;
+        r.remove();
+      }else if(b.dataset.moveStep==='up'&&r.previousElementSibling)container.insertBefore(r,r.previousElementSibling);
+      else if(b.dataset.moveStep==='down'&&r.nextElementSibling)container.insertBefore(r.nextElementSibling,r);
+      updateTotal();
+    });
     const add=root.querySelector('#addPlanStep');
-    if(add)add.addEventListener('click',()=>{root.querySelector('#planRows')?.insertAdjacentHTML('beforeend',planRow(['My task',30,false],999));bindRemove()});
+    if(add)add.addEventListener('click',()=>{container.insertAdjacentHTML('beforeend',planRow(['',30,false,''],-1));updateTotal();container.lastElementChild.querySelector('[data-plan-title]').focus()});
+    updateTotal();
     const saveBtn=root.querySelector('#saveCustomPlan');
     if(saveBtn)saveBtn.addEventListener('click',()=>{
       const rows=[...root.querySelectorAll('[data-plan-row]')];
-      const steps=rows.map(r=>[(r.querySelector('[data-plan-title]')?.value||'').trim(),Math.max(5,Math.min(300,+(r.querySelector('[data-plan-mins]')?.value||30))),false,(r.querySelector('[data-plan-date]')?.value||'')]).filter(s=>s[0]);
+      if(rows.some(r=>!r.querySelector('[data-plan-title]').value.trim()||!r.querySelector('[data-plan-mins]').checkValidity()||!r.querySelector('[data-plan-mins]').value)){toast('Give every task a name and a duration between 1 and 1440 minutes');return}
+      const originalIndices=rows.map(r=>Number(r.dataset.originalIndex));
+      const steps=rows.map(r=>[(r.querySelector('[data-plan-title]')?.value||'').trim(),Math.max(1,Math.min(1440,+(r.querySelector('[data-plan-mins]')?.value||30))),false,(r.querySelector('[data-plan-date]')?.value||'')]);
       if(!steps.length){toast('Add at least one task to your plan');return}
       const pd=state.planDraft||{};
       if(pd.editingId){
         const a=state.assignments.find(x=>x.id===pd.editingId);
-        if(a){const oldDone=new Map((a.steps||[]).map(s=>[s[0],!!s[2]]));a.steps=steps.map(s=>[s[0],s[1],oldDone.get(s[0])||false,s[3]||'']);selectedAssignmentId=a.id}
+        if(!a){toast('This assignment is no longer available');nav('assignments');return}
+        if(JSON.stringify(a.steps)!==JSON.stringify(pd.steps)){toast('Your plan changed on another device. Reopen it before editing.');nav('assignments');return}
+        a.steps=steps.map((s,i)=>[s[0],s[1],!!pd.steps?.[originalIndices[i]]?.[2],s[3]||'']);
+        const pending=state.accountability?.pending;
+        if(pending?.assignmentId===a.id){const next=originalIndices.indexOf(pending.stepIndex);if(next<0)state.accountability.pending=null;else{pending.stepIndex=next;pending.taskTitle=a.steps[next][0]}}
+        selectedAssignmentId=a.id;
       }else{
         const d=state.draft||pd;
         if(!d.title){toast('Assignment details are missing');return}
@@ -832,7 +863,7 @@
         });
         selectedAssignmentId=id; state.draft=null;
       }
-      state.planDraft=null; save();toast(pd.editingId?'Plan updated':'Assignment plan created');nav('plan-view');
+      state.planDraft=null; save();toast(pd.editingId?'Plan updated':'Assignment plan created');nav(pd.editingId?(pd.returnScreen||'plan-view'):'plan-view');
     });
   }
 
@@ -862,6 +893,17 @@
     });
   }
 
+  function openPlanEditor(a){
+    if(!a)return;
+    selectedAssignmentId=a.id;
+    state.planDraft={editingId:a.id,returnScreen:screen==='assignments'?'assignments':'plan-view',title:a.title,unit:a.unit,type:a.type,weight:a.weight,date:(a.due||'').slice(0,10),time:(a.due||'').slice(11,16),brief:a.brief,briefText:a.briefText,briefAnalysis:a.briefAnalysis,steps:(a.steps||[]).map(s=>[s[0],s[1],s[2],s[3]||''])};
+    nav('plan-customize');
+  }
+  function bindPlanEdit(root){
+    root.querySelectorAll('[data-edit-plan]').forEach(b=>b.addEventListener('click',()=>openPlanEditor(state.assignments.find(a=>a.id===Number(b.dataset.editPlan)))));
+    const edit=root.querySelector('#editAssignmentPlan');if(edit)edit.addEventListener('click',()=>openPlanEditor(selectedAssignment()));
+  }
+
   function wirePlanView(root){
     previousWire(root);
     // Replace old step listeners to make points reversible and prevent repeated point farming.
@@ -872,12 +914,7 @@
         toggleAssignmentStep(aid,i);
       });
     });
-    const edit=root.querySelector('#editAssignmentPlan');
-    if(edit)edit.addEventListener('click',()=>{
-      const a=selectedAssignment();if(!a)return;
-      state.planDraft={editingId:a.id,title:a.title,unit:a.unit,type:a.type,weight:a.weight,date:(a.due||'').slice(0,10),time:(a.due||'').slice(11,16),brief:a.brief,briefText:a.briefText,briefAnalysis:a.briefAnalysis,steps:(a.steps||[]).map(s=>[s[0],s[1],s[2],s[3]||''])};
-      save();nav('plan-customize');
-    });
+    bindPlanEdit(root);
     const del=root.querySelector('#deleteAssignment');
     if(del)del.addEventListener('click',()=>{
       const a=selectedAssignment();if(!a)return;
@@ -900,6 +937,7 @@
     });
 
     previousWire(root);
+    bindPlanEdit(root);
     root.querySelectorAll('[data-step]').forEach(old=>{
       const b=old.cloneNode(true);old.replaceWith(b);
       b.addEventListener('click',()=>{
