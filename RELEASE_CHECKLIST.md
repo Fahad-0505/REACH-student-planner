@@ -2,6 +2,16 @@
 
 Use this checklist before handing a release to REACH clients.
 
+## 30 November 2026 handover verification
+
+**Status:** Ready for a staff demonstration. Client account rollout is pending production email and end-to-end account testing.
+
+- Supabase Site URL and the exact redirect allow-list entry both point to https://reach-student-planner-final-v4.onrender.com/. Email sign-up is enabled and email confirmation is required.
+- Supabase row-level security is enabled for planner state and storage objects. The student-documents bucket is private. The security advisor reported one warning for leaked-password protection on the Free plan. Performance and health advisors reported no findings.
+- The live site's HTML, two application scripts, service worker and manifest matched GitHub revision `0bce1cd` byte for byte. The local source smoke check and all 14 Chromium acceptance checks passed across desktop and Android emulation. WebKit could not run because the test host lacks required libraries. Render deployment metadata and GitHub Actions status were not verified in this run.
+- Custom SMTP is disabled. Configure the REACH-approved sender before testing non-team signup, confirmation, recovery, cross-device accounts and deletion. Keep production account testing limited to synthetic planner data.
+- REACH administrator access, privacy and support approval, and physical-device verification are pending.
+
 ## Accounts & privacy
 - [ ] Fresh install opens with no demo profile, points, assignments or units.
 - [ ] Create Account works and confirmation email is received.
@@ -12,7 +22,7 @@ Use this checklist before handing a release to REACH clients.
 - [ ] Sign out & clear removes the local device copy.
 - [ ] Delete synced planner data works.
 - [ ] Permanently delete account works.
-- [ ] Supabase RLS/security advisor checked.
+- [x] Supabase RLS/security advisor checked.
 - [x] Leaked-password advisory reviewed. Feature is Pro+; current Free-plan release uses 12+ character mixed password validation instead.
 
 ## Cross-device sync
