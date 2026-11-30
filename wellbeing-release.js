@@ -18,8 +18,11 @@
   let cloudReady = false;
   let cloudBusy = false;
   let cloudSynced = false;
+  let cloudRevision = null;
+  let cloudConflict = false;
   let cloudWrite = null;
-  const deviceId = state.installId || (globalThis.crypto?.randomUUID?.() || 'device-'+Date.now());
+  const deviceId = localStorage.getItem('reach-device-id-v1') || (globalThis.crypto?.randomUUID?.() || 'device-'+Date.now());
+  localStorage.setItem('reach-device-id-v1',deviceId);
   let authInitialised = false;
   let authRecoveryMode = false;
   let realtimeChannel = null;
@@ -471,9 +474,9 @@
   function updateConnectionStatus(){
     const pill=document.getElementById('syncPill');if(!pill)return;
     if(!navigator.onLine){pill.textContent='Offline · saved locally';return}
-    pill.textContent=authUser?(cloudSynced?'Synced account':'Saved locally · sync pending'):'Saved on this device';
+    pill.textContent=authUser?(cloudConflict?'Sync conflict · use Sync now':cloudSynced?'Synced account':'Saved locally · sync pending'):'Saved on this device';
   }
-  window.addEventListener('online',()=>{updateConnectionStatus();if(authUser){if(cloudReady)syncCloudNow();else loadCloudState().then(()=>{if(cloudReady)subscribeRealtime()})}});
+  window.addEventListener('online',()=>{updateConnectionStatus();if(authUser){if(cloudReady)syncCloudNow();else if(!cloudConflict)loadCloudState().then(()=>{if(cloudReady)subscribeRealtime()})}});
   window.addEventListener('offline',updateConnectionStatus);
 
   function queueAccountabilityWin(a,step,stepIndex){
@@ -961,14 +964,14 @@
         .on('postgres_changes',{event:'UPDATE',schema:'public',table:'planner_state',filter:'user_id=eq.'+authUser.id},payload=>{
           const remote=payload?.new?.data;
           if(!remote||remote.installId===deviceId||!cloudReady||remote.cloudOwnerId!==authUser?.id)return;
-          if(screen==='plan-customize'||state.lastSavedAt>state.lastCloudSyncAt){cloudSynced=false;updateConnectionStatus();toast('Another device updated your planner. Sync or reopen your plan before continuing.');return;}
-          const remoteTime=new Date(payload?.new?.updated_at||remote.lastSavedAt||0).getTime()||0;
-          const localTime=new Date(state.lastSavedAt||0).getTime()||0;
-          if(remoteTime<=localTime+1000)return;
+          if(screen==='plan-customize'||cloudWrite||state.lastSavedAt>state.lastCloudSyncAt){cloudReady=false;cloudConflict=true;cloudSynced=false;clearTimeout(cloudSyncTimer);updateConnectionStatus();toast('Another device updated your planner. Finish editing, then open Settings → Sync now to choose which version to keep.');return;}
+          const remoteRevision=payload?.new?.updated_at;
+          if(!remoteRevision||remoteRevision===cloudRevision)return;
+          cloudRevision=remoteRevision;
           cloudApplying=true;
           state=Object.assign(structuredClone(defaults),remote);
           state.units=Array.isArray(remote.units)?remote.units:structuredClone(defaults.units);
-          state.lastCloudSyncAt=payload?.new?.updated_at||remote.lastCloudSyncAt||new Date().toISOString();
+          state.lastCloudSyncAt=new Date(cloudRevision).toISOString();
           state.installId=deviceId;cloudSynced=true;
           ensureStateShape();
           localStorage.setItem(KEY,JSON.stringify(state));
@@ -989,7 +992,7 @@
       sb.auth.onAuthStateChange((event,session)=>{
         const previousId=authUser?.id||null;
         const next=session?.user||null;
-        if(previousId!==next?.id){clearTimeout(cloudSyncTimer);cloudReady=false;cloudSynced=false}
+        if(previousId!==next?.id){clearTimeout(cloudSyncTimer);cloudReady=false;cloudSynced=false;cloudConflict=false;cloudRevision=null}
         authUser=next;
         if(event==='PASSWORD_RECOVERY'){authRecoveryMode=true;screen='settings';render()}
         // Supabase auth callbacks must not await further client calls under the auth lock.
@@ -1003,7 +1006,7 @@
       updateConnectionStatus();
     }catch(err){console.warn('Cloud sync unavailable',err)}
   }
-  async function loadCloudState(){
+  async function loadCloudState(interactive=false){
     if(!sb||!authUser||cloudBusy)return false;
     const uid=authUser.id;cloudReady=false;cloudSynced=false;cloudBusy=true;clearTimeout(cloudSyncTimer);
     ensureStateShape();
@@ -1018,21 +1021,30 @@
       if(authUser?.id!==uid)return false;
       const localHasWork=!!(state.onboardingComplete||state.assignments?.length||state.units?.length||state.commitments?.length||state.points||state.rewards?.length);
       const cloud=data?.data;
+      cloudRevision=data?.updated_at||null;
       if(cloud&&Object.keys(cloud).length){
-        const localTime=Date.parse(state.lastSavedAt)||0,cloudTime=Date.parse(data.updated_at)||0;
         const sameOwner=state.cloudOwnerId===uid;
-        if(sameOwner&&localHasWork&&localTime>cloudTime+5000&&confirm('This device has newer changes. OK: keep this device version. Cancel: load your cloud version.')){
-          cloudReady=true;return await syncCloudNow();
+        const dirty=sameOwner&&localHasWork&&(Date.parse(state.lastSavedAt)||0)>(Date.parse(state.lastCloudSyncAt)||0);
+        if(dirty){
+          const unchanged=!!state.lastCloudSyncAt&&Date.parse(state.lastCloudSyncAt)===Date.parse(cloudRevision);
+          if(!unchanged&&!interactive){cloudConflict=true;toast('Local and cloud changes differ. Open Settings → Sync now to resolve.');return false}
+          if(unchanged||confirm('Two versions of your planner exist. OK: keep this device’s version. Cancel: load the cloud version, replacing local changes.')){
+            cloudReady=true;cloudConflict=false;return await syncCloudNow();
+          }
         }
         cloudApplying=true;state=Object.assign(structuredClone(defaults),cloud);
-        state.cloudOwnerId=uid;state.installId=deviceId;state.lastCloudSyncAt=data.updated_at||new Date().toISOString();
-        ensureStateShape();localStorage.setItem(KEY,JSON.stringify(state));cloudApplying=false;cloudReady=true;cloudSynced=true;applyTheme();render();
+        state.cloudOwnerId=uid;state.installId=deviceId;state.lastCloudSyncAt=new Date(cloudRevision).toISOString();
+        ensureStateShape();localStorage.setItem(KEY,JSON.stringify(state));cloudApplying=false;cloudReady=true;cloudConflict=false;cloudSynced=true;applyTheme();render();
         return true;
+      }
+      if(localHasWork&&state.cloudOwnerId===uid&&state.lastCloudSyncAt){
+        if(!interactive){cloudConflict=true;toast('No cloud planner found. Use Sync now to choose whether to restore this device’s copy.');return false}
+        if(!confirm('The cloud planner is missing or was deleted. OK: restore this device’s copy. Cancel: clear this device’s planner.')){state=structuredClone(defaults);ensureStateShape();applyTheme()}
       }
       if(localHasWork&&!state.cloudOwnerId&&!confirm('Attach this device’s local planner to your new account? Cancel starts a fresh planner.')){
         state=structuredClone(defaults);ensureStateShape();applyTheme();
       }
-      state.cloudOwnerId=uid;state.installId=deviceId;cloudReady=true;localStorage.setItem(KEY,JSON.stringify(state));render();
+      state.cloudOwnerId=uid;state.installId=deviceId;cloudReady=true;cloudConflict=false;localStorage.setItem(KEY,JSON.stringify(state));render();
       return await syncCloudNow();
     }catch(err){
       cloudApplying=false;cloudReady=false;cloudSynced=false;console.warn('Could not load cloud planner',err);
@@ -1040,17 +1052,21 @@
     }finally{cloudBusy=false;updateConnectionStatus()}
   }
   async function syncCloudNow(){
-    if(!sb||!authUser||cloudApplying||!cloudReady||state.cloudOwnerId!==authUser.id)return false;
+    if(!sb||!authUser||cloudApplying||!cloudReady||cloudConflict||state.cloudOwnerId!==authUser.id)return false;
     if(cloudWrite){await cloudWrite;return syncCloudNow()}
     ensureStateShape();
-    const uid=authUser.id,local=state,version=state.lastSavedAt,now=new Date().toISOString();
+    const uid=authUser.id,local=state,version=state.lastSavedAt,revision=cloudRevision,now=new Date(Math.max(Date.now(),(Date.parse(cloudRevision)||0)+1)).toISOString();
     const payload={...structuredClone(state),installId:deviceId,lastCloudSyncAt:now,cloudOwnerId:uid,schemaVersion:3};
     cloudWrite=(async()=>{
       try{
-        const {error}=await sb.from('planner_state').upsert({user_id:uid,data:payload,updated_at:now},{onConflict:'user_id'});
+        const query=revision?sb.from('planner_state').update({data:payload,updated_at:now}).eq('user_id',uid).eq('updated_at',revision):sb.from('planner_state').insert({user_id:uid,data:payload,updated_at:now});
+        const {data,error}=await query.select('updated_at').maybeSingle();
+        if((error?.code==='23505')||(!error&&!data)){
+          if(authUser?.id===uid){cloudReady=false;cloudConflict=true;cloudSynced=false;updateConnectionStatus();toast('Cloud planner changed. Your changes are saved locally; use Settings → Sync now to resolve.')}return false;
+        }
         if(error)throw error;
         if(authUser?.id===uid&&state===local){
-          state.lastCloudSyncAt=now;cloudSynced=state.lastSavedAt===version;localStorage.setItem(KEY,JSON.stringify(state));updateConnectionStatus();
+          cloudRevision=data.updated_at;state.lastCloudSyncAt=new Date(cloudRevision).toISOString();cloudSynced=state.lastSavedAt===version&&!cloudConflict;localStorage.setItem(KEY,JSON.stringify(state));updateConnectionStatus();
         }
         return true;
       }catch(err){console.warn('Cloud sync failed',err);cloudSynced=false;updateConnectionStatus();return false}
@@ -1098,13 +1114,13 @@
       const {error}=await sb.auth.updateUser({password});
       if(error)toast(error.message);else{authRecoveryMode=false;await loadCloudState();if(cloudReady)subscribeRealtime();toast('Password updated');render()}
     });
-    const sync=root.querySelector('#syncNow');if(sync)sync.addEventListener('click',async()=>{const ok=cloudReady?await syncCloudNow():await loadCloudState();if(cloudReady)subscribeRealtime();toast(ok?'Planner synced':'Saved locally — cloud sync still pending')});
+    const sync=root.querySelector('#syncNow');if(sync)sync.addEventListener('click',async()=>{const ok=cloudReady?await syncCloudNow():await loadCloudState(true);if(cloudReady)subscribeRealtime();toast(ok?'Planner synced':'Saved locally — cloud sync still pending')});
     const out=root.querySelector('#signOutAccount');if(out)out.addEventListener('click',async()=>{
-      clearTimeout(cloudSyncTimer);if(cloudReady&&state.lastSavedAt>state.lastCloudSyncAt)await syncCloudNow();if(sb){const {error}=await sb.auth.signOut();if(error){toast(error.message);return}}authUser=null;cloudReady=false;cloudSynced=false;render();toast('Signed out — local planner kept on this device');
+      clearTimeout(cloudSyncTimer);if(cloudReady&&state.lastSavedAt>state.lastCloudSyncAt)await syncCloudNow();if(sb){const {error}=await sb.auth.signOut();if(error){toast(error.message);return}}authUser=null;cloudReady=false;cloudSynced=false;cloudConflict=false;cloudRevision=null;render();toast('Signed out — local planner kept on this device');
     });
     const clearOut=root.querySelector('#signOutAndClear');if(clearOut)clearOut.addEventListener('click',async()=>{
       if(!confirm('Sign out and remove the planner copy stored on this device? Your synced account data will stay in the cloud.'))return;
-      clearTimeout(cloudSyncTimer);if(cloudReady&&state.lastSavedAt>state.lastCloudSyncAt)await syncCloudNow();if(sb){const {error}=await sb.auth.signOut();if(error){toast(error.message);return}}authUser=null;cloudReady=false;cloudSynced=false;state=structuredClone(defaults);ensureStateShape();localStorage.setItem(KEY,JSON.stringify(state));applyTheme();render();toast('Signed out and cleared this device');
+      clearTimeout(cloudSyncTimer);if(cloudReady&&state.lastSavedAt>state.lastCloudSyncAt)await syncCloudNow();if(sb){const {error}=await sb.auth.signOut();if(error){toast(error.message);return}}authUser=null;cloudReady=false;cloudSynced=false;cloudConflict=false;cloudRevision=null;state=structuredClone(defaults);ensureStateShape();localStorage.setItem(KEY,JSON.stringify(state));applyTheme();render();toast('Signed out and cleared this device');
     });
     const del=root.querySelector('#deleteCloudPlanner');if(del)del.addEventListener('click',async()=>{
       if(!sb||!authUser)return;
@@ -1112,7 +1128,7 @@
       clearTimeout(cloudSyncTimer);cloudReady=false;if(cloudWrite)await cloudWrite;
       const {error}=await sb.from('planner_state').delete().eq('user_id',authUser.id);
       if(error){toast(error.message);return}
-      state=structuredClone(defaults);ensureStateShape();state.cloudOwnerId=authUser.id;cloudReady=true;cloudSynced=false;localStorage.setItem(KEY,JSON.stringify(state));applyTheme();toast('Synced planner data deleted');render();
+      state=structuredClone(defaults);ensureStateShape();state.cloudOwnerId=authUser.id;cloudRevision=null;cloudConflict=false;cloudReady=true;cloudSynced=false;localStorage.setItem(KEY,JSON.stringify(state));applyTheme();toast('Synced planner data deleted');render();
     });
 
     const deleteAccount=root.querySelector('#deleteAccountCompletely');if(deleteAccount)deleteAccount.addEventListener('click',async()=>{
