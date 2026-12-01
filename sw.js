@@ -1,4 +1,4 @@
-const CACHE='reach-student-planner-v20';
+const CACHE='reach-student-planner-v21';
 const CORE=['./','./index.html','./release-patch.js','./wellbeing-release.js','./manifest.webmanifest','./assets/favicon.svg'];
 const scope=new URL(self.registration.scope);
 const corePaths=new Set(CORE.map(p=>new URL(p,scope).pathname));

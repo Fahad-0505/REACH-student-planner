@@ -144,12 +144,11 @@
       const newName = String(fd.get('newName') || '').trim();
       const file = fd.get('file');
       const code = newCode || existingCode;
-      let existing = state.units.find(u => u.code === code);
+      const existing = state.units.find(u => u.code === code);
       const name = newName || existing?.name || '';
       if (!code) { toast('Choose an existing unit or enter a new unit code'); return; }
       if (newCode && !newName && !existing) { toast('Enter a name for the new unit'); return; }
       if (!file || !file.name) { toast('Choose a unit outline PDF'); return; }
-      if (newCode && newName && !existing) { state.units.push({ code: newCode, name: newName, outlineConfirmed: false }); existing = state.units[state.units.length - 1]; }
       const btn = root.querySelector('#outlineReadButton'); if (btn) { btn.disabled = true; btn.textContent = 'Reading outline…'; }
       toast('Reading the outline on this device…');
       try {
@@ -183,7 +182,16 @@
       const name = (root.querySelector('#outlineName')?.value || '').trim();
       const period = (root.querySelector('#outlinePeriod')?.value || '').trim();
       if (!code || !name) { toast('Unit code and name are required'); return; }
-      const extracted = [...root.querySelectorAll('[data-assessment-row]')].map(row => ({
+      const rows = [...root.querySelectorAll('[data-assessment-row]')];
+      for (const row of rows) {
+        const title = row.querySelector('[data-a="title"]');
+        const date = row.querySelector('[data-a="date"]');
+        const weight = row.querySelector('[data-a="weight"]');
+        if (!weight.reportValidity()) return;
+        if (title.value.trim() && !date.value) { date.focus(); toast('Enter a due date or remove this suggestion before confirming'); return; }
+        if (!title.value.trim() && (date.value || weight.value)) { title.focus(); toast('Enter an assessment title'); return; }
+      }
+      const extracted = rows.map(row => ({
         title: (row.querySelector('[data-a="title"]')?.value || '').trim(),
         type: row.querySelector('[data-a="type"]')?.value || 'Assessment',
         weight: +(row.querySelector('[data-a="weight"]')?.value || 0),
@@ -194,15 +202,19 @@
       if (!unit) { unit = { code, name }; state.units.push(unit); }
       unit.name = name; unit.outlineConfirmed = true; unit.outlineFile = state.outlineDraft?.fileName || unit.outlineFile || '';
       unit.teachingPeriod = period; unit.outlineConfirmedAt = new Date().toISOString(); unit.extractedAssessmentCount = extracted.length;
+      let added = 0;
+      let nextId = state.assignments.reduce((max, a) => Math.max(max, Number(a.id) || 0), Date.now());
       for (const x of extracted) {
         if (!x.date) continue;
         const due = `${x.date}T${x.time || '17:00'}`;
         const duplicate = state.assignments.some(a => a.unit === code && a.title.toLowerCase() === x.title.toLowerCase() && a.due.slice(0, 10) === x.date);
-        if (!duplicate) state.assignments.push({ id: Date.now() + Math.floor(Math.random() * 10000), unit: code, title: x.title, due, weight: Math.max(0, Math.min(100, x.weight || 0)), type: x.type, brief: 'Imported from reviewed unit outline.', source: 'unit-outline', steps: stepsForType(x.type) });
+        if (duplicate) continue;
+        added++;
+        state.assignments.push({ id: ++nextId, unit: code, title: x.title, due, weight: Math.max(0, Math.min(100, x.weight || 0)), type: x.type, brief: 'Imported from reviewed unit outline.', source: 'unit-outline', steps: stepsForType(x.type) });
       }
       state.assignments.sort((a, b) => new Date(a.due) - new Date(b.due));
       selectedUnitCode = code; state.outlineConfirmed = true; state.outlineDraft = null; save();
-      const dated = extracted.filter(x => x.date).length;
+      const dated = added;
       toast(`${code} saved · ${dated} dated assessment${dated === 1 ? '' : 's'} added`);
       nav('unit-detail');
     });
@@ -224,7 +236,7 @@
 
 /* Curtin Unit Outline assessment schedule parser */
 (() => {
-  const genericDetectAssessments = detectAssessmentsFromText;
+
 
   function inferOutlineYear(text='') {
     const semester = String(text).match(/\bSemester\s+[12]\s+(20\d{2})\b/i);
@@ -264,50 +276,54 @@
     return String(year) + '-' + String(month).padStart(2,'0') + '-' + String(day).padStart(2,'0');
   }
 
-  function detectCurtinAssessmentSchedule(text='') {
-    const raw = String(text);
-    const match = raw.match(/Assessment Schedule([\s\S]*?)(?:\*Please refer|Detailed Information on assessment tasks)/i);
-    if (!match) return [];
-    const lines = match[1].split(/\n+/).map(x => x.replace(/\s+/g,' ').trim()).filter(Boolean);
-    const year = inferOutlineYear(raw);
-    const out = [];
-
-    for (let i=0; i<lines.length; i++) {
-      const row = lines[i].match(/^(\d+)\s+(.+?)\s+(\d+(?:\.\d+)?)\s*%$/);
-      if (!row) continue;
-
-      const taskNumber = Number(row[1]);
-      const title = row[2].trim();
-      const weight = Math.min(100, Number(row[3]));
-      let dueDate = '';
-      let dueTime = '17:00';
-      let week = '';
-
-      for (let j=i+1; j<Math.min(lines.length,i+10); j++) {
-        if (/^(\d+)\s+(.+?)\s+(\d+(?:\.\d+)?)\s*%$/.test(lines[j])) break;
-        const weekMatch = lines[j].match(/^Week:\s*(\d+)/i);
-        if (weekMatch) week = weekMatch[1];
-        if (/^Day:/i.test(lines[j])) dueDate = parseCurtinDay(lines,j,year) || dueDate;
-        if (/^Time:/i.test(lines[j])) dueTime = parseOutlineTime(lines[j]);
+  // Use grade-bearing rows in an assessment table. Outside a table, require
+  // an explicit numbered task and a weight on the same line.
+  window.detectAssessmentsFromText = function (text = '') {
+    const lines = String(text).split(/\n+/).map(line => line.replace(/\s+/g, ' ').trim());
+    const heading = /^(?:assessment (?:schedule|summary|overview|table|tasks)|assessments)\s*[:.]?$/i;
+    const columnHeader = /^(?:task|assessment)\b.{0,55}\b(?:weight(?:ing)?|value|worth)\b/i;
+    const end = /^(?:\*?please refer|detailed information|assessment (?:details|policy|extensions|moderation)|learning resources|program calendar|unit learning outcomes|total\b)/i;
+    const numbered = /^(?:assessment|assignment|task)\s*\d+\b/i;
+    const row = /^(.*?)\s+(\d{1,3}(?:\.\d+)?)\s*%(?:\s|$)(.*)$/;
+    const year = inferOutlineYear(text);
+    const assessments = [];
+    let table = false;
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (end.test(line)) { table = false; continue; }
+      if (heading.test(line) || (columnHeader.test(line) && !/\d/.test(line))) { table = true; continue; }
+      if (!table && !numbered.test(line)) continue;
+      let record = line;
+      let match = record.match(row);
+      // PDF text can wrap a title or place its percentage on the next line.
+      if (!match && table && line && !/%|^(?:Week|Day|Time|Due)\b/i.test(line)) {
+        const next = lines[i + 1] || '';
+        if (/^\d+(?:\.\d+)?\s*%(?:\s|$)/.test(next) ||
+            (/^\d+[.)]?\s/.test(line) && !/^\d/.test(next) && row.test(next))) {
+          record += ' ' + next;
+          match = record.match(row);
+          if (match) i++;
+        }
       }
-
-      out.push({
-        title: title,
-        type: classifyAssessment(title),
-        weight: weight,
-        dueDate: dueDate,
-        dueTime: dueTime,
-        taskNumber: taskNumber,
-        week: week,
-        source: 'curtin-assessment-schedule'
-      });
+      if (!match) continue;
+      const title = match[1].replace(/^\d+[.)]?\s+/, '').replace(/[\s:|–—-]+$/, '').trim();
+      const weight = Number(match[2]);
+      if (!/[a-z]/i.test(title) || title.length > 100 || weight > 100 ||
+          /\b(?:penalty|penalties|minimum|must|worth at least|pass mark|total|rubric|criteria)\b|[.!?]$/i.test(title)) continue;
+      const details = [match[3]];
+      while (/^(?:Week|Day|Date|Time|Due)\s*:/i.test(lines[i + 1] || '')) {
+        details.push(lines[++i]);
+        if (/^Day:/i.test(details.at(-1)) && /^\d{1,2}$/.test(lines[i + 1] || '')) details.push(lines[++i]);
+      }
+      const dates = details.join(' ');
+      const dayIndex = details.findIndex(d => /^Day:/i.test(d));
+      const inlineDay = dates.match(/\bDay:\s*(.*?)(?:\bTime:|$)/i);
+      const dueDate = parseOutlineDate(dates) || (dayIndex >= 0 ? parseCurtinDay(details, dayIndex, year) :
+        inlineDay ? parseCurtinDay([inlineDay[1]], 0, year) : '');
+      if (!assessments.some(a => a.title.toLowerCase() === title.toLowerCase() && a.dueDate === dueDate)) {
+        assessments.push({title, type: classifyAssessment(title), weight, dueDate, dueTime: parseOutlineTime(dates)});
+      }
     }
-    return out;
-  }
-
-  detectAssessmentsFromText = function(text='') {
-    const curtin = detectCurtinAssessmentSchedule(text);
-    if (curtin.length) return curtin;
-    return genericDetectAssessments(text);
+    return assessments;
   };
 })();
