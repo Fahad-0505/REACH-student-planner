@@ -609,7 +609,7 @@
       <div class="steps"><div class="on"></div><div></div><div></div><div></div></div>
       <div class="card"><form id="assignmentDetails"><div class="field"><label>Unit</label><select class="select" name="unit">${state.units.map(u=>`<option value="${esc(u.code)}">${esc(u.code)} · ${esc(u.name)}</option>`).join('')}</select></div>
       <div class="field"><label>Assignment title</label><input class="input" name="title" required placeholder="e.g. Research methods essay"></div>
-      <div class="grid g2"><div class="field"><label>Assignment type</label><select class="select" name="type"><option>Essay</option><option>Report</option><option>Presentation</option><option>Problem set</option><option>Project</option><option>Reflection</option><option>Portfolio</option><option>Quiz</option><option>Exam</option></select></div><div class="field"><label>Weighting</label><input class="input" type="number" min="0" max="100" name="weight" value="30"></div></div>
+      <div class="grid g2"><div class="field"><label>Assignment type</label><select class="select" name="type"><option>Essay</option><option>Report</option><option>Presentation</option><option>Problem set</option><option>Project</option><option>Reflection</option><option>Portfolio</option><option>Quiz</option><option>Exam</option></select></div><div class="field"><label>Weighting</label><input class="input" type="number" min="0" max="100" step="any" inputmode="decimal" name="weight" value="30"></div></div>
       <div class="grid g2"><div class="field"><label>Due date</label><input class="input" type="date" name="date" required></div><div class="field"><label>Due time</label><input class="input" type="time" name="time" value="17:00"></div></div>
       <button class="btn btn-primary" type="submit">Next: add the brief →</button></form></div>
       <div class="notice" style="margin-top:16px">This tool helps you understand and plan your assignment. It does not write the assignment for you.</div></div>`;
@@ -661,7 +661,7 @@
     const editing=!!pd.editingId;
     return `<div class="wizard"><div class="eyebrow">${editing?'Edit assignment plan':'Add assignment · 4 / 4'}</div><h1>Make the plan fit your life.</h1>
       <div class="sub">Change the tasks, remove anything unhelpful, add your own steps, set realistic time estimates, and choose target dates that fit your week.</div>
-      <div class="card" style="margin-top:16px"><div class="plan-summary" id="planTotal" aria-live="polite"></div><div id="planRows" class="plan-editor">${steps.map(planRow).join('')}</div>
+      <div class="card" style="margin-top:16px">${editing?`<div class="field"><label for="editWeight">Assignment weight (%)</label><input class="input" type="number" min="0" max="100" step="any" inputmode="decimal" id="editWeight" value="${esc(pd.weight??'')}"></div>`:''}<div class="plan-summary" id="planTotal" aria-live="polite"></div><div id="planRows" class="plan-editor">${steps.map(planRow).join('')}</div>
         <button class="btn btn-soft" style="width:100%;margin-top:12px" id="addPlanStep">＋ Add my own task</button>
         <div class="notice" style="margin-top:12px">Time estimates and target dates are suggestions. Move them around to match your energy, classes, work, appointments and available study blocks.</div>
         <div class="toolbar" style="margin-top:14px"><button class="btn btn-outline" data-nav="${editing?(pd.returnScreen||'plan-view'):'understanding-check'}">← Back</button><button class="btn btn-primary" id="saveCustomPlan">${editing?'Save changes':'Save assignment plan'}</button></div>
@@ -854,7 +854,10 @@
       if(pd.editingId){
         const a=state.assignments.find(x=>x.id===pd.editingId);
         if(!a){toast('This assignment is no longer available');nav('assignments');return}
-        if(JSON.stringify((a.steps||[]).map(s=>[s[0],s[1],s[2],s[3]||'']))!==JSON.stringify(pd.steps)){toast('Your plan changed on another device. Reopen it before editing.');nav('assignments');return}
+        const weight = root.querySelector('#editWeight');
+        if (!weight.reportValidity()) return;
+        if(a.weight !== pd.weight || JSON.stringify((a.steps||[]).map(s=>[s[0],s[1],s[2],s[3]||'']))!==JSON.stringify(pd.steps)){toast('Your plan changed on another device. Reopen it before editing.');nav('assignments');return}
+        a.weight=Number(weight.value);
         a.steps=steps.map((s,i)=>[s[0],s[1],!!pd.steps?.[originalIndices[i]]?.[2],s[3]||'']);
         const pending=state.accountability?.pending;
         if(pending?.assignmentId===a.id){const next=originalIndices.indexOf(pending.stepIndex);if(next<0)state.accountability.pending=null;else{pending.stepIndex=next;pending.taskTitle=a.steps[next][0]}}

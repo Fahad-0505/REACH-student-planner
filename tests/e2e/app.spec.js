@@ -178,6 +178,7 @@ test('edit an existing assignment directly, reorder, change workload and retain 
   await page.getByRole('button',{name:/Assignments/i}).click();
   await page.getByRole('button',{name:'Edit plan & timing'}).click();
   await expect(page.getByRole('heading',{name:'Make the plan fit your life.'})).toBeVisible();
+  await page.getByLabel('Assignment weight (%)').fill('27.5');
   const rows=page.locator('[data-plan-row]');
   await rows.nth(0).locator('[data-plan-title]').fill('Read rubric carefully');
   await rows.nth(1).locator('[data-plan-mins]').fill('75');
@@ -194,6 +195,7 @@ test('edit an existing assignment directly, reorder, change workload and retain 
   await expect(page.getByText('Read rubric carefully')).toBeVisible();
   await expect(page.locator('button.check.done')).toHaveCount(1);
   const local=await page.evaluate(()=>JSON.parse(localStorage.getItem('reach-planner-v2')));
+  expect(local.assignments[0].weight).toBe(27.5);
   expect(local.assignments[0].steps).toEqual([['Write outline',75,false,'2026-12-05'],['Read rubric carefully',20,true,'2026-12-01'],['Final checks',10,false,'']]);
   expect(local.points).toBe(10);
   await page.reload();
@@ -207,4 +209,32 @@ test('service worker does not cache arbitrary URLs or query-string requests',asy
   await page.evaluate(async()=>{await fetch('/index.html?private-test=1');await fetch('/tests/smoke.mjs')});
   const urls=await page.evaluate(async()=>{const keys=await caches.keys();const all=[];for(const k of keys){const c=await caches.open(k);all.push(...(await c.keys()).map(r=>r.url))}return all});
   expect(urls.some(u=>u.includes('private-test=1')||u.includes('/tests/smoke.mjs'))).toBeFalsy();
+});
+
+test('outline review imports only scheduled tasks and retains edited weights', async ({ page }) => {
+  await seed(page);
+  await page.getByRole('button', {name: 'Manage units & outlines'}).click();
+  await page.getByRole('button', {name: /Add \/ upload/}).click();
+  await page.locator('#outlineForm select').selectOption('TEST1001');
+  const outline = [
+    'Practice case study', 'Example essay', 'Assessment Schedule',
+    'Assessment task Weight Due', '1 Ethics report 25% 14/08/2026',
+    '2 Oral presentation', '75 % 21/08/2026', 'Total 100%',
+    'The exam requires a minimum of 50%', 'Reflect on each case study'
+  ].join('\n');
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'outline.txt', mimeType: 'text/plain', buffer: Buffer.from(outline)
+  });
+  await page.locator('#outlineReadButton').click();
+  const rows = page.locator('[data-assessment-row]');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first().locator('[data-a=title]')).toHaveValue('Ethics report');
+  const weight = rows.first().getByRole('spinbutton', {name: 'Weight (%)'});
+  await expect(weight).toHaveValue('25');
+  expect((await weight.boundingBox()).width).toBeGreaterThan(80);
+  await weight.fill('32.5');
+  await page.locator('#confirmOutline').click();
+  await page.reload();
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('reach-planner-v2')).assignments);
+  expect(saved.map(a => [a.title, a.weight])).toEqual([['Ethics report',32.5],['Oral presentation',75]]);
 });
